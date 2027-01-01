@@ -42,22 +42,24 @@ export function calcularValorBrutoNfse({
   custos,
 }: ValorBrutoInput): ValorBrutoResultado {
   if (!Number.isFinite(valorLiquido) || valorLiquido <= 0) {
-    throw new Error("Informe um valor liquido desejado maior que zero.");
+    throw new Error("Informe um valor líquido desejado maior que zero.");
   }
 
   if (
     !Number.isFinite(impostoPrincipalPercent) ||
     impostoPrincipalPercent < 0
   ) {
-    throw new Error("Informe uma aliquota de imposto valida.");
+    throw new Error("Informe uma alíquota de imposto válida.");
   }
 
   const custosValidos = custos.filter(
     (custo) =>
-      custo.descricao.trim() &&
-      Number.isFinite(custo.valor) &&
-      custo.valor >= 0,
-  );
+      Number.isFinite(custo.valor) && custo.valor > 0,
+  ).map((custo, index) => ({
+    ...custo,
+    // Custo sem nome tambem conta; antes ele era ignorado sem aviso.
+    descricao: custo.descricao.trim() || `Custo ${index + 1}`,
+  }));
   const totalCustosFixos = custosValidos
     .filter((custo) => custo.tipo === "fixo")
     .reduce((sum, custo) => sum + custo.valor, 0);
@@ -72,8 +74,8 @@ export function calcularValorBrutoNfse({
     );
   }
 
-  const bruto = (valorLiquido + totalCustosFixos) / (1 - totalPercentual / 100);
-  const detalhes: DetalheValorBruto[] = [
+  let bruto = round((valorLiquido + totalCustosFixos) / (1 - totalPercentual / 100));
+  const detalhar = (): DetalheValorBruto[] => [
     {
       descricao: `Imposto principal (${round(impostoPrincipalPercent, 4)}%)`,
       valor: round(bruto * (impostoPrincipalPercent / 100)),
@@ -81,7 +83,7 @@ export function calcularValorBrutoNfse({
       percentual: round(impostoPrincipalPercent, 4),
     },
     ...custosValidos.map((custo) => ({
-      descricao: custo.descricao.trim(),
+      descricao: custo.descricao,
       valor:
         custo.tipo === "percentual"
           ? round(bruto * (custo.valor / 100))
@@ -90,9 +92,17 @@ export function calcularValorBrutoNfse({
       percentual: custo.tipo === "percentual" ? round(custo.valor, 4) : undefined,
     })),
   ];
-  const totalDescontos = round(
-    detalhes.reduce((sum, detalhe) => sum + detalhe.valor, 0),
-  );
+  const somar = (itens: DetalheValorBruto[]) =>
+    round(itens.reduce((sum, detalhe) => sum + detalhe.valor, 0));
+  let detalhes = detalhar();
+
+  // O arredondamento de cada desconto pode tirar 1 centavo do liquido pedido.
+  if (round(bruto - somar(detalhes)) < round(valorLiquido)) {
+    bruto = round(bruto + 0.01);
+    detalhes = detalhar();
+  }
+
+  const totalDescontos = somar(detalhes);
   const liquidoFinal = round(bruto - totalDescontos);
 
   return {

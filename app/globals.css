@@ -362,3 +362,15 @@ body::after {
     animation: none;
   }
 }
+
+/* Foco visivel para quem navega pelo teclado e fundo limpo no celular. */
+:is(.agio-page, .portfolio) :is(a, button, input, select):focus-visible {
+  outline: 2px solid #67e8f9;
+  outline-offset: 2px;
+}
+
+@media (max-width: 767px) {
+  .agio-ambient__ledger {
+    display: none;
+  }
+}

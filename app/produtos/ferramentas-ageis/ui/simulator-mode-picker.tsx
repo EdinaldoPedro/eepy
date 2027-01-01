@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import {
   BadgeCheck,
   Calculator,
@@ -16,13 +16,22 @@ import {
   calcularDarfProLabore,
   calcularDasSimplesNacional,
   calcularLucroPresumido,
-  PISO_PRO_LABORE_2026,
+  PISO_PRO_LABORE,
   type AnexoSimples,
   type DarfProLaboreResultado,
   type DasCalculo,
   type DasResultado,
   type LucroPresumidoResultado,
 } from "../simulador-impostos-sn-lp/calculo-das";
+import { compararRegimes } from "../simulador-impostos-sn-lp/comparativo";
+import {
+  atividadesPresumido,
+  periodoDaData,
+  periodos,
+  reducoesCbs,
+  type AtividadePresumido,
+  type Periodo,
+} from "../simulador-impostos-sn-lp/regras-tributarias";
 import {
   cnaesSimples,
   type CnaeSimples,
@@ -33,14 +42,14 @@ const regimeOptions = [
     id: "simples-nacional",
     title: "Simples Nacional",
     description:
-      "Para simular DAS, anexo, RBT12, faturamento mensal e possiveis particularidades do regime.",
+      "Para simular DAS, anexo, RBT12, faturamento mensal e possíveis particularidades do regime.",
     icon: Calculator,
   },
   {
     id: "lucro-presumido",
     title: "Lucro Presumido",
     description:
-      "Para simular impostos como PIS, COFINS, ISS, CSLL e IRPJ a partir do cenario informado.",
+      "Para simular PIS, COFINS, CBS, IBS, ISS, CSLL e IRPJ de uma nota.",
     icon: FileText,
   },
 ] as const;
@@ -67,7 +76,7 @@ const simplesPathOptions = [
     id: "anexo",
     title: "Anexo",
     description:
-      "Para quem ja sabe se a atividade entra no Anexo I, II, III, IV ou V.",
+      "Para quem já sabe se a atividade entra no Anexo I, II, III, IV ou V.",
     icon: Layers3,
   },
   {
@@ -83,29 +92,29 @@ const anexoOptions = [
   {
     value: "anexo-1",
     anexo: 1,
-    label: "Anexo I - Comercio | lojas, varejo, e-commerce, mercados",
+    label: "Anexo I - Comércio | lojas, varejo, e-commerce, mercados",
   },
   {
     value: "anexo-2",
     anexo: 2,
-    label: "Anexo II - Industria | fabricas, producao, industria grafica",
+    label: "Anexo II - Indústria | fábricas, produção, indústria gráfica",
   },
   {
     value: "anexo-3",
     anexo: 3,
     label:
-      "Anexo III - Servicos | manutencao, instalacao, apoio administrativo, aulas",
+      "Anexo III - Serviços | manutenção, instalação, apoio administrativo, aulas",
   },
   {
     value: "anexo-4",
     anexo: 4,
-    label: "Anexo IV - Servicos | advocacia, limpeza, obras, vigilancia",
+    label: "Anexo IV - Serviços | advocacia, limpeza, obras, vigilância",
   },
   {
     value: "anexo-5",
     anexo: 5,
     label:
-      "Anexo V - Servicos Intelectuais | engenharia, medicina, tecnologia",
+      "Anexo V - Serviços Intelectuais | engenharia, medicina, tecnologia",
   },
 ] as const;
 
@@ -467,6 +476,21 @@ function openPrintablePdf(title: string, body: string) {
   printWindow.document.close();
 }
 
+function valorDoTributo(resultado: DasResultado, tributo: string, valor: number) {
+  if (valor !== 0) return formatCurrency(valor);
+  return resultado.faixa === 6 && ["ICMS", "ISS", "IBS"].includes(tributo)
+    ? "Fora do DAS"
+    : "Isento";
+}
+
+/** Fator R: 28% da receita media dos ultimos 12 meses. */
+function proLaboreParaFatorR(dasResult: DasCalculo) {
+  return Math.max(
+    PISO_PRO_LABORE,
+    roundCurrency((dasResult.padrao.rbt12 / 12) * 0.28),
+  );
+}
+
 function ResultadoDasCard({
   resultado,
   title,
@@ -490,7 +514,7 @@ function ResultadoDasCard({
 
         <div className="flex flex-wrap items-center gap-2">
           <span className="rounded-full border border-white/10 bg-white/5 px-3 py-2 text-sm font-semibold text-slate-200">
-            Aliquota {formatPercent(resultado.aliquotaEfetivaPercent)}
+            Alíquota {formatPercent(resultado.aliquotaEfetivaPercent)}
           </span>
           <span className="rounded-full border border-white/10 bg-white/5 px-3 py-2 text-sm font-semibold text-slate-200">
             Faixa {resultado.faixa}
@@ -520,12 +544,25 @@ function ResultadoDasCard({
               >
                 <span className="block truncate text-slate-300">{tributo}</span>
                 <span className="mt-1 block truncate font-semibold text-white">
-                  {valor === 0 ? "Isento" : formatCurrency(valor)}
+                  {valorDoTributo(resultado, tributo, valor)}
                 </span>
               </div>
             ))}
           </div>
         </div>
+      ) : null}
+      {resultado.cbsIbsNoDas > 0 ? (
+        <p className="mt-3 text-sm leading-6 text-slate-300">
+          CBS e IBS dentro do DAS: {formatCurrency(resultado.cbsIbsNoDas)}. É o
+          crédito que um cliente do Presumido ou do Lucro Real pode aproveitar
+          nessas vendas.
+        </p>
+      ) : null}
+      {resultado.faixa === 6 ? (
+        <p className="mt-3 rounded-2xl border border-orange-300/20 bg-orange-400/10 p-3 text-sm leading-6 text-orange-100">
+          Acima de R$ 3,6 milhões em 12 meses, ICMS e ISS são pagos fora do DAS,
+          pelas regras do estado e do município. Eles não estão neste valor.
+        </p>
       ) : null}
     </article>
   );
@@ -537,12 +574,14 @@ function ResultadoFinalCard({
   exportacaoServico,
   faturamentoMensal,
   onCalcularDarf,
+  periodo,
   proLabore,
   proLaboreError,
   setProLabore,
 }: {
   darfResult: DarfProLaboreResultado | null;
   dasResult: DasCalculo;
+  periodo: Periodo;
   exportacaoServico: boolean;
   faturamentoMensal: string;
   onCalcularDarf: () => void;
@@ -551,46 +590,38 @@ function ResultadoFinalCard({
   setProLabore: (value: string) => void;
 }) {
   const faturamento = parseCurrency(faturamentoMensal);
-  const fatorRMinimo = roundCurrency(faturamento * 0.28);
-  const proLaboreFatorRBase = Math.max(PISO_PRO_LABORE_2026, fatorRMinimo);
+  const proLaboreFatorRBase = proLaboreParaFatorR(dasResult);
   const aplicaFatorR =
     Boolean(dasResult.fatorR) &&
     Boolean(darfResult) &&
-    (darfResult?.proLabore ?? 0) >= fatorRMinimo;
+    (darfResult?.proLabore ?? 0) >= proLaboreParaFatorR(dasResult);
   const resultadoDasAplicado = aplicaFatorR
     ? (dasResult.fatorR ?? dasResult.padrao)
     : dasResult.padrao;
   const das = resultadoDasAplicado.valorDasAPagar;
   const darf = darfResult?.totalDarf ?? 0;
-  const darfLpMinimo = calcularDarfProLabore(PISO_PRO_LABORE_2026).totalDarf;
   const cargaTributaria = das + darf;
   const liquido = Math.max(0, faturamento - das - darf);
-  const comparativoLp =
+  const comparativo =
     faturamento > 0
-      ? calcularLucroPresumido({
-          valorNfse: faturamento,
-          faturamentoMensal: faturamento,
+      ? compararRegimes({
+          das: resultadoDasAplicado,
+          faturamento,
           exportacaoServico,
-          aliquotaIssPercent: exportacaoServico ? 0 : 5,
+          periodo,
+          proLabore: darfResult?.proLabore,
         })
       : null;
-  const cargaLp = (comparativoLp?.totalTributos ?? 0) + darfLpMinimo;
-  const liquidoLp = Math.max(0, faturamento - cargaLp);
-  const economiaSn = cargaLp - cargaTributaria;
-  const regimeSugerido =
-    comparativoLp && cargaTributaria <= cargaLp
-      ? "Simples Nacional"
-      : "Lucro Presumido";
   const linhas = [
     { label: "Faturamento", value: faturamento },
     { label: "DAS", value: -das },
     { label: "DARF", value: -darf },
-    { label: "Carga tributaria total", value: -cargaTributaria },
-    { label: "Liquido", value: liquido },
+    { label: "Carga tributária total", value: -cargaTributaria },
+    { label: "Líquido", value: liquido },
   ];
 
   function handleExportSnPdf() {
-    if (!comparativoLp) {
+    if (!comparativo) {
       return;
     }
 
@@ -601,42 +632,39 @@ function ResultadoFinalCard({
           ? "Anexo III / Fator R"
           : `Anexo ${resultadoDasAplicado.anexoUsado}`,
       ],
+      [
+        "Período",
+        periodos.find((item) => item.id === periodo)?.titulo ?? "",
+      ],
       ["Faturamento mensal", formatCurrency(faturamento)],
       ["DAS", formatCurrency(das)],
-      ["DARF pro-labore no Simples", formatCurrency(darf)],
+      ["DARF pró-labore no Simples", formatCurrency(darf)],
       [
-        "Carga SN",
+        "Carga total no Simples",
         `${formatCurrency(cargaTributaria)} (${formatPercent(
-          (cargaTributaria / faturamento) * 100,
+          roundCurrency((cargaTributaria / faturamento) * 100),
         )})`,
       ],
-      ["Liquido SN", formatCurrency(liquido)],
+      ["Líquido no Simples", formatCurrency(liquido)],
       [
-        "Carga LP estimada",
-        `${formatCurrency(cargaLp)} (${formatPercent(
-          (cargaLp / faturamento) * 100,
-        )})`,
+        "Simples na comparação",
+        formatCurrency(comparativo.cargaSimples),
       ],
       [
-        "DARF no LP pela base minima opcional",
-        `${formatCurrency(darfLpMinimo)} sobre pro-labore de ${formatCurrency(
-          PISO_PRO_LABORE_2026,
-        )}`,
+        "Lucro Presumido na comparação",
+        formatCurrency(comparativo.cargaPresumido),
       ],
-      ["Liquido LP estimado", formatCurrency(liquidoLp)],
-      ["Sugestao pelo menor custo", regimeSugerido],
+      ["Menor custo", comparativo.sugestao ?? "Comparação parcial"],
     ];
     const snRateioRows = Object.entries(resultadoDasAplicado.rateio)
       .map(
         ([tributo, valor]) =>
           `<div class="tax-card"><strong>${escapeHtml(
             tributo,
-          )}</strong><p>${valor === 0 ? "Isento" : formatCurrency(
-            valor,
-          )}</p></div>`,
+          )}</strong><p>${valorDoTributo(resultadoDasAplicado, tributo, valor)}</p></div>`,
       )
       .join("");
-    const lpRateioRows = Object.entries(comparativoLp.rateio)
+    const lpRateioRows = Object.entries(comparativo.presumido.rateio)
       .map(
         ([tributo, valor]) =>
           `<div class="tax-card"><strong>${escapeHtml(
@@ -644,7 +672,7 @@ function ResultadoFinalCard({
           )}</strong><p>${valor === 0 ? "Isento" : formatCurrency(
             valor,
           )}</p><span>${formatPercent(
-            comparativoLp.percentuais[tributo] ?? 0,
+            roundCurrency(comparativo.presumido.percentuais[tributo] ?? 0),
           )}</span></div>`,
       )
       .join("");
@@ -659,14 +687,14 @@ function ResultadoFinalCard({
       </header>
 
       <section class="highlight">
-        <p><strong>Regime sugerido</strong><br />${escapeHtml(regimeSugerido)}</p>
-        <p><strong>Carga SN</strong><br />${formatCurrency(cargaTributaria)}</p>
-        <p><strong>Carga LP</strong><br />${formatCurrency(cargaLp)}</p>
+        <p><strong>Menor custo</strong><br />${escapeHtml(comparativo.sugestao ?? "Comparação parcial")}</p>
+        <p><strong>Simples Nacional</strong><br />${formatCurrency(comparativo.cargaSimples)}</p>
+        <p><strong>Lucro Presumido</strong><br />${formatCurrency(comparativo.cargaPresumido)}</p>
       </section>
 
       <div class="grid">
         <section>
-          <h2>Resumo do cenario</h2>
+          <h2>Resumo do cenário</h2>
           <table>
             <tbody>
               ${resumoRows
@@ -678,29 +706,27 @@ function ResultadoFinalCard({
             </tbody>
           </table>
           <div class="note">
-            <strong>Leitura rapida</strong>
+            <strong>Leitura rápida</strong>
             <p>${
-              economiaSn >= 0
-                ? `O Simples Nacional ficou menor por ${formatCurrency(economiaSn)} neste cenario.`
-                : `O Lucro Presumido ficou menor por ${formatCurrency(Math.abs(economiaSn))} neste cenario.`
+              `O ${comparativo.diferenca >= 0 ? "Simples Nacional" : "Lucro Presumido"} ficou ${formatCurrency(Math.abs(comparativo.diferenca))} menor nos tributos comparados.`
             }</p>
           </div>
         </section>
 
         <section>
-          <h2>Rateio SN</h2>
+          <h2>Divisão do DAS</h2>
           <div class="tax-grid">${snRateioRows}</div>
-          <h2>LP estimado</h2>
+          <h2>Lucro Presumido estimado</h2>
           <div class="tax-grid">${lpRateioRows}</div>
           <div class="note">
-            <strong>Premissa LP</strong>
-            <p>O faturamento mensal foi considerado como NFS-e do mes e tambem como media para estimar o trimestre. Quando nao ha exportacao, o ISS do LP foi considerado a 5%. O pro-labore do LP foi considerado pela base minima opcional de ${formatCurrency(PISO_PRO_LABORE_2026)}, independente do valor escolhido no Simples.</p>
+            <strong>O que foi considerado</strong>
+            ${comparativo.premissas.map((premissa) => `<p>${escapeHtml(premissa)}</p>`).join("")}
           </div>
         </section>
       </div>
 
       <div class="footer">
-        <p class="muted">Estimativa para apoio a analise. A validacao final depende do contexto fiscal completo.</p>
+        <p class="muted">Estimativa para apoio à análise. A validação final depende do contexto fiscal completo.</p>
         <div class="refs">
           <p><strong>www.eepy.com.br</strong></p>
           <p>linkedin.com/in/edinaldo-pedro</p>
@@ -712,7 +738,7 @@ function ResultadoFinalCard({
   }
 
   return (
-    <article className="rounded-3xl border border-white/10 bg-slate-950/70 p-4">
+    <article className="rounded-3xl border border-white/10 bg-slate-950/70 p-4 max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:p-0">
       <div className="mb-4 flex justify-end">
         <button
           type="button"
@@ -724,20 +750,21 @@ function ResultadoFinalCard({
         </button>
       </div>
 
-      <div className="grid gap-3 md:grid-cols-[0.9fr_1.1fr]">
+      <div className="grid gap-5 *:min-w-0 md:grid-cols-[0.9fr_1.1fr]">
         <div>
           <p className="text-[11px] uppercase tracking-[0.24em] text-orange-200">
-            Pro-labore opcional
+            Pró-labore opcional
           </p>
           <p className="mt-2 text-sm leading-6 text-slate-300">
-            Informe um valor a partir de {formatCurrency(PISO_PRO_LABORE_2026)}
+            Informe um valor a partir de {formatCurrency(PISO_PRO_LABORE)}{" "}
             para calcular INSS, IR e DARF.
           </p>
           {dasResult.fatorR ? (
             <div className="mt-3 rounded-2xl border border-cyan-300/12 bg-cyan-300/6 p-3">
               <p className="text-sm leading-6 text-slate-200">
-                Para aplicar Fator R neste cenario, o pro-labore precisa ser de
-                pelo menos {formatCurrency(proLaboreFatorRBase)}.
+                Para usar o Fator R, pró-labore e folha precisam somar pelo menos
+                28% da receita média de 12 meses. Só com pró-labore, são{" "}
+                {formatCurrency(proLaboreFatorRBase)} por mês.
               </p>
               <button
                 type="button"
@@ -756,7 +783,7 @@ function ResultadoFinalCard({
               onChange={(event) =>
                 setProLabore(formatCurrencyFromDigits(event.target.value))
               }
-              placeholder={formatCurrency(PISO_PRO_LABORE_2026)}
+              placeholder={formatCurrency(PISO_PRO_LABORE)}
               className="h-12 rounded-2xl border border-white/10 bg-slate-950/80 px-4 text-sm text-white outline-none transition-colors duration-300 placeholder:text-slate-500 focus:border-cyan-300/45"
             />
             <button
@@ -774,13 +801,18 @@ function ResultadoFinalCard({
             </p>
           ) : null}
           {darfResult ? (
-            <div className="mt-3 grid gap-2 text-xs sm:grid-cols-3">
+            <div className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
               <span className="rounded-xl border border-white/8 bg-white/5 px-3 py-2 text-slate-200">
                 INSS {formatCurrency(darfResult.inss)}
               </span>
               <span className="rounded-xl border border-white/8 bg-white/5 px-3 py-2 text-slate-200">
                 IR {formatCurrency(darfResult.irpf)}
               </span>
+              {darfResult.cpp > 0 ? (
+                <span className="rounded-xl border border-white/8 bg-white/5 px-3 py-2 text-slate-200">
+                  INSS patronal {formatCurrency(darfResult.cpp)}
+                </span>
+              ) : null}
               <span className="rounded-xl border border-white/8 bg-white/5 px-3 py-2 text-slate-200">
                 DARF {formatCurrency(darfResult.totalDarf)}
               </span>
@@ -788,20 +820,20 @@ function ResultadoFinalCard({
           ) : null}
           {dasResult.fatorR && darfResult && !aplicaFatorR ? (
             <p className="mt-3 rounded-2xl border border-orange-300/20 bg-orange-400/10 p-3 text-sm text-orange-100">
-              Pro-labore abaixo de 28% do faturamento. O resumo permanece no
-              Anexo V padrao.
+              Pró-labore abaixo de 28% da receita média. O resumo continua no
+              Anexo V.
             </p>
           ) : null}
         </div>
 
         <div className="rounded-2xl border border-white/8 bg-white/5 p-4">
           <p className="text-[11px] uppercase tracking-[0.24em] text-cyan-200">
-            Resumo liquido
+            Resumo líquido
           </p>
           {dasResult.fatorR ? (
             <p className="mt-2 rounded-xl border border-white/8 bg-slate-950/45 px-3 py-2 text-xs font-semibold text-slate-200">
               Regra aplicada:{" "}
-              {aplicaFatorR ? "Anexo III / Fator R" : "Anexo V padrao"}
+              {aplicaFatorR ? "Anexo III / Fator R" : "Anexo V padrão"}
             </p>
           ) : null}
           <div className="mt-3 grid gap-2">
@@ -813,18 +845,18 @@ function ResultadoFinalCard({
               return (
                 <div
                   key={linha.label}
-                  className="flex items-center justify-between gap-3 rounded-xl border border-white/8 bg-slate-950/45 px-3 py-2 text-sm"
+                  className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded-xl border border-white/8 bg-slate-950/45 px-3 py-2 text-sm"
                 >
                   <span className="text-slate-300">{linha.label}</span>
                   <span
-                    className={`font-semibold ${
+                    className={`whitespace-nowrap font-semibold ${
                       isDiscount ? "text-orange-100" : "text-white"
                     }`}
                   >
                     {isDiscount ? "- " : ""}
                     {formatCurrency(Math.abs(linha.value))}
                     <span className="ml-2 text-xs text-slate-400">
-                      {formatPercent(percent)}
+                      {formatPercent(roundCurrency(percent))}
                     </span>
                   </span>
                 </div>
@@ -843,9 +875,11 @@ function AnaliseTributariaSimplesCard({
   dasResult,
   exportacaoServico,
   faturamentoMensal,
+  periodo,
   setShowTaxAnalysis,
   showTaxAnalysis,
 }: {
+  periodo: Periodo;
   darfResult: DarfProLaboreResultado | null;
   dasResult: DasCalculo;
   exportacaoServico: boolean;
@@ -854,35 +888,24 @@ function AnaliseTributariaSimplesCard({
   showTaxAnalysis: boolean;
 }) {
   const faturamento = parseCurrency(faturamentoMensal);
-  const fatorRMinimo = roundCurrency(faturamento * 0.28);
   const aplicaFatorR =
     Boolean(dasResult.fatorR) &&
     Boolean(darfResult) &&
-    (darfResult?.proLabore ?? 0) >= fatorRMinimo;
+    (darfResult?.proLabore ?? 0) >= proLaboreParaFatorR(dasResult);
   const resultadoDasAplicado = aplicaFatorR
     ? (dasResult.fatorR ?? dasResult.padrao)
     : dasResult.padrao;
-  const das = resultadoDasAplicado.valorDasAPagar;
-  const darf = darfResult?.totalDarf ?? 0;
-  const darfLpMinimo = calcularDarfProLabore(PISO_PRO_LABORE_2026).totalDarf;
-  const cargaTributaria = das + darf;
-  const comparativoLp =
+  const comparativo =
     faturamento > 0
-      ? calcularLucroPresumido({
-          valorNfse: faturamento,
-          faturamentoMensal: faturamento,
+      ? compararRegimes({
+          das: resultadoDasAplicado,
+          faturamento,
           exportacaoServico,
-          aliquotaIssPercent: exportacaoServico ? 0 : 5,
+          periodo,
+          proLabore: darfResult?.proLabore,
         })
       : null;
-  const cargaLp = (comparativoLp?.totalTributos ?? 0) + darfLpMinimo;
-  const economiaSn = cargaLp - cargaTributaria;
-  const regimeSugerido =
-    comparativoLp && cargaTributaria <= cargaLp
-      ? "Simples Nacional"
-      : "Lucro Presumido";
-
-  if (!comparativoLp) {
+  if (!comparativo) {
     return null;
   }
 
@@ -891,7 +914,7 @@ function AnaliseTributariaSimplesCard({
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <p className="text-[11px] uppercase tracking-[0.24em] text-orange-200">
-            Analise tributaria
+            Análise tributária
           </p>
           <p className="mt-2 text-sm leading-6 text-slate-300">
             Comparativo estimado entre Simples Nacional e Lucro Presumido.
@@ -903,7 +926,7 @@ function AnaliseTributariaSimplesCard({
           onClick={() => setShowTaxAnalysis(!showTaxAnalysis)}
           className="inline-flex items-center gap-2 rounded-full border border-cyan-300/15 bg-cyan-300/8 px-4 py-2 text-sm font-semibold text-cyan-100 transition-colors duration-300 hover:border-cyan-300/30"
         >
-          {showTaxAnalysis ? "Ocultar" : "Ver analise"}
+          {showTaxAnalysis ? "Ocultar" : "Ver análise"}
           <ChevronDown
             className={`h-4 w-4 transition-transform duration-300 ${
               showTaxAnalysis ? "rotate-180" : ""
@@ -916,16 +939,15 @@ function AnaliseTributariaSimplesCard({
         <div className="mt-4">
           <div>
             <h3 className="text-xl font-semibold text-white">
-              Sugestao: {regimeSugerido}
+              {comparativo.sugestao
+                ? `Menor custo: ${comparativo.sugestao}`
+                : "Comparação parcial, sem indicação de regime"}
             </h3>
-            <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-300">
-              O Simples Nacional calculado acima foi comparado com uma
-              estimativa de Lucro Presumido usando o mesmo faturamento mensal.
-              Quando nao ha exportacao, o ISS do LP foi considerado a 5%. Para
-              o LP, foi considerado um pro-labore minimo opcional de{" "}
-              {formatCurrency(PISO_PRO_LABORE_2026)}, separado do valor escolhido
-              no Simples.
-            </p>
+            <ul className="mt-3 max-w-3xl list-disc space-y-1 pl-5 text-sm leading-6 text-slate-300">
+              {comparativo.premissas.map((premissa) => (
+                <li key={premissa}>{premissa}</li>
+              ))}
+            </ul>
           </div>
 
           <div className="mt-4 grid gap-3 md:grid-cols-3">
@@ -934,10 +956,10 @@ function AnaliseTributariaSimplesCard({
                 Simples Nacional
               </p>
               <p className="mt-2 text-2xl font-semibold text-white">
-                {formatCurrency(cargaTributaria)}
+                {formatCurrency(comparativo.cargaSimples)}
               </p>
               <p className="mt-1 text-xs text-cyan-100/70">
-                {formatPercent((cargaTributaria / faturamento) * 100)} de carga
+                {formatPercent(roundCurrency((comparativo.cargaSimples / faturamento) * 100))} de carga
               </p>
             </div>
 
@@ -946,27 +968,36 @@ function AnaliseTributariaSimplesCard({
                 Lucro Presumido estimado
               </p>
               <p className="mt-2 text-2xl font-semibold text-white">
-                {formatCurrency(cargaLp)}
+                {formatCurrency(comparativo.cargaPresumido)}
               </p>
               <p className="mt-1 text-xs text-slate-400">
-                {formatPercent((cargaLp / faturamento) * 100)} de carga
+                {formatPercent(roundCurrency((comparativo.cargaPresumido / faturamento) * 100))} de carga
               </p>
             </div>
 
             <div className="rounded-2xl border border-orange-300/20 bg-orange-400/10 p-4">
               <p className="text-[11px] uppercase tracking-[0.2em] text-orange-100">
-                Diferenca
+                Diferença
               </p>
               <p className="mt-2 text-2xl font-semibold text-white">
-                {formatCurrency(Math.abs(economiaSn))}
+                {formatCurrency(Math.abs(comparativo.diferenca))}
               </p>
               <p className="mt-1 text-xs text-orange-100/75">
-                {economiaSn >= 0
-                  ? "Economia estimada no Simples"
-                  : "Economia estimada no Lucro Presumido"}
+                {comparativo.diferenca >= 0
+                  ? "A menos no Simples"
+                  : "A menos no Lucro Presumido"}
               </p>
             </div>
           </div>
+          {comparativo.comCredito ? (
+            <p className="mt-4 max-w-3xl text-sm leading-6 text-slate-300">
+              Se o cliente é empresa do Presumido ou do Lucro Real, ele recupera
+              CBS e IBS e o preço pode ser acertado sem eles. Nesse caso o custo
+              fica em {formatCurrency(comparativo.comCredito.cargaSimples)} no
+              Simples e {formatCurrency(comparativo.comCredito.cargaPresumido)}{" "}
+              no Presumido.
+            </p>
+          ) : null}
         </div>
       ) : null}
     </article>
@@ -980,9 +1011,9 @@ function ResultadoLucroPresumidoCard({
 }) {
   const [isExpanded, setIsExpanded] = useState(false);
   const linhasResumo = [
-    { label: "Valor da NFS-e", value: resultado.valorNfse },
+    { label: "Valor total da nota", value: resultado.valorTotalNota },
     { label: "Tributos", value: -resultado.totalTributos },
-    { label: "Liquido estimado", value: resultado.liquidoNota },
+    { label: "Líquido estimado", value: resultado.liquidoNota },
   ];
 
   return (
@@ -996,8 +1027,8 @@ function ResultadoLucroPresumidoCard({
             {formatCurrency(resultado.totalTributos)}
           </p>
           <p className="mt-2 text-sm leading-6 text-slate-300">
-            Carga estimada de {formatPercent(resultado.aliquotaEfetivaPercent)}
-            sobre a NFS-e.
+            Carga estimada de {formatPercent(roundCurrency(resultado.aliquotaEfetivaPercent))}{" "}
+            sobre o valor da nota.
           </p>
         </div>
 
@@ -1028,7 +1059,7 @@ function ResultadoLucroPresumidoCard({
                 {linha.label}
               </p>
               <p
-                className={`mt-2 text-lg font-semibold ${
+                className={`shrink-0 whitespace-nowrap mt-2 text-lg font-semibold ${
                   isDiscount ? "text-orange-100" : "text-white"
                 }`}
               >
@@ -1053,7 +1084,7 @@ function ResultadoLucroPresumidoCard({
             </div>
             <div className="rounded-2xl border border-white/8 bg-white/5 px-4 py-3">
               <p className="text-[11px] uppercase tracking-[0.18em] text-slate-400">
-                Base presumida
+                Base presumida do IRPJ
               </p>
               <p className="mt-2 text-sm font-semibold text-white">
                 {formatCurrency(resultado.basePresumidaTrimestral)}
@@ -1061,20 +1092,20 @@ function ResultadoLucroPresumidoCard({
             </div>
             <div className="rounded-2xl border border-white/8 bg-white/5 px-4 py-3">
               <p className="text-[11px] uppercase tracking-[0.18em] text-slate-400">
-                Proporcao da nota
+                Proporção da nota
               </p>
               <p className="mt-2 text-sm font-semibold text-white">
-                {formatPercent(resultado.proporcaoNfse)}
+                {formatPercent(roundCurrency(resultado.proporcaoNfse))}
               </p>
             </div>
           </div>
 
           <div className="rounded-2xl border border-cyan-300/12 bg-cyan-300/6 p-3 text-sm leading-6 text-slate-200">
-            Para IRPJ e CSLL, o faturamento mensal foi considerado como media do
+            Para IRPJ e CSLL, o faturamento mensal foi considerado como média do
             trimestre:
             {` ${formatCurrency(resultado.faturamentoMensal)} x 3 = ${formatCurrency(
               resultado.receitaTrimestralEstimada,
-            )}`}. A NFS-e entra proporcionalmente dentro desse trimestre.
+            )}`}. A nota entra proporcionalmente nesse trimestre.
           </div>
 
           <div className="grid gap-2 md:grid-cols-3">
@@ -1121,7 +1152,7 @@ function ResultadoLucroPresumidoCard({
                     {valor === 0 ? "Isento" : formatCurrency(valor)}
                   </span>
                   <span className="mt-1 block truncate text-slate-500">
-                    {formatPercent(resultado.percentuais[tributo] ?? 0)}
+                    {formatPercent(roundCurrency(resultado.percentuais[tributo] ?? 0))}
                   </span>
                 </div>
               ))}
@@ -1149,7 +1180,9 @@ function ResultadoFinalLucroPresumidoCard({
   setProLabore: (value: string) => void;
 }) {
   const darf = darfResult?.totalDarf ?? 0;
-  const impostosMensais = ["PIS", "COFINS", "ISS"];
+  const impostosMensais = ["PIS", "COFINS", "CBS", "IBS", "ISS"].filter(
+    (imposto) => imposto in lpResult.rateio,
+  );
   const impostosTrimestrais = ["CSLL", "IRPJ", "IRPJ adicional"];
   const totalMensalNota = impostosMensais.reduce(
     (sum, imposto) => sum + (lpResult.rateio[imposto] ?? 0),
@@ -1160,19 +1193,22 @@ function ResultadoFinalLucroPresumidoCard({
     0,
   );
   const totalComDarf = lpResult.totalTributos + darf;
-  const liquidoComDarf = Math.max(0, lpResult.valorNfse - totalComDarf);
-  const cargaTotalPercent = (totalComDarf / lpResult.valorNfse) * 100;
+  const liquidoComDarf = Math.max(0, lpResult.valorTotalNota - totalComDarf);
+  const cargaTotalPercent = (totalComDarf / lpResult.valorTotalNota) * 100;
 
   function handleExportPdf() {
     const rows = [
-      ["Valor da NFS-e", formatCurrency(lpResult.valorNfse)],
+      ["Valor total da nota", formatCurrency(lpResult.valorTotalNota)],
+      ...("CBS" in lpResult.rateio
+        ? [["Preço sem CBS e IBS", formatCurrency(lpResult.valorNfse)]]
+        : []),
       ["Faturamento mensal informado", formatCurrency(lpResult.faturamentoMensal)],
       [
         "Receita trimestral estimada",
         formatCurrency(lpResult.receitaTrimestralEstimada),
       ],
       [
-        "Base presumida trimestral",
+        "Base presumida do IRPJ no trimestre",
         formatCurrency(lpResult.basePresumidaTrimestral),
       ],
       ["Impostos mensais da nota", formatCurrency(totalMensalNota)],
@@ -1180,9 +1216,9 @@ function ResultadoFinalLucroPresumidoCard({
         "IRPJ/CSLL proporcionais ao trimestre",
         formatCurrency(totalTrimestralNota),
       ],
-      ["DARF pro-labore", formatCurrency(darf)],
-      ["Carga tributaria total", formatCurrency(totalComDarf)],
-      ["Liquido estimado", formatCurrency(liquidoComDarf)],
+      ["DARF pró-labore", formatCurrency(darf)],
+      ["Carga tributária total", formatCurrency(totalComDarf)],
+      ["Líquido estimado", formatCurrency(liquidoComDarf)],
     ];
     const rateioRows = Object.entries(lpResult.rateio)
       .map(
@@ -1191,9 +1227,7 @@ function ResultadoFinalLucroPresumidoCard({
             tributo,
           )}</strong><p>${formatCurrency(
             valor,
-          )}</p><span>${formatPercent(
-            lpResult.percentuais[tributo] ?? 0,
-          )} sobre a NFS-e</span></div>`,
+          )}</p><span>${formatPercent(roundCurrency(lpResult.percentuais[tributo] ?? 0))} da nota</span></div>`,
       )
       .join("");
     const body = `
@@ -1201,20 +1235,20 @@ function ResultadoFinalLucroPresumidoCard({
         <div>
           <div class="brand"><span class="brand-mark"></span> eepy</div>
           <h1>Resumo fiscal - Lucro Presumido</h1>
-          <p>Analise resumida gerada pelo Simulador de Impostos SN e LP.</p>
+          <p>Análise resumida gerada pelo Simulador de Simples Nacional e Lucro Presumido.</p>
         </div>
         <p class="muted">${new Date().toLocaleDateString("pt-BR")}</p>
       </header>
 
       <section class="highlight">
         <p><strong>Carga total</strong><br />${formatCurrency(totalComDarf)}</p>
-        <p><strong>Percentual</strong><br />${formatPercent(cargaTotalPercent)}</p>
-        <p><strong>Liquido estimado</strong><br />${formatCurrency(liquidoComDarf)}</p>
+        <p><strong>Percentual</strong><br />${formatPercent(roundCurrency(cargaTotalPercent))}</p>
+        <p><strong>Líquido estimado</strong><br />${formatCurrency(liquidoComDarf)}</p>
       </section>
 
       <div class="grid">
         <section>
-          <h2>Resumo do cenario</h2>
+          <h2>Resumo do cenário</h2>
           <table>
             <tbody>
               ${rows
@@ -1233,16 +1267,16 @@ function ResultadoFinalLucroPresumidoCard({
 
           <div class="note">
             <strong>IRPJ e CSLL</strong>
-            <p>Uso o faturamento mensal como media do trimestre: ${formatCurrency(
+            <p>O faturamento mensal foi usado como média do trimestre: ${formatCurrency(
               lpResult.faturamentoMensal,
             )} x 3 = ${formatCurrency(lpResult.receitaTrimestralEstimada)}.</p>
-            <p>IRPJ, CSLL e adicional aparecem proporcionais a NFS-e, mas sao de apuracao trimestral.</p>
+            <p>IRPJ, CSLL e adicional aparecem proporcionais à nota, mas são de apuração trimestral.</p>
           </div>
         </section>
       </div>
 
       <div class="footer">
-        <p class="muted">Estimativa para apoio a analise. A validacao final depende do contexto fiscal completo.</p>
+        <p class="muted">Estimativa para apoio à análise. A validação final depende do contexto fiscal completo.</p>
         <div class="refs">
           <p><strong>www.eepy.com.br</strong></p>
           <p>linkedin.com/in/edinaldo-pedro</p>
@@ -1258,11 +1292,11 @@ function ResultadoFinalLucroPresumidoCard({
       <div className="grid gap-4 lg:grid-cols-[0.9fr_1.1fr]">
         <div>
           <p className="text-[11px] uppercase tracking-[0.24em] text-orange-200">
-            Pro-labore opcional
+            Pró-labore opcional
           </p>
           <p className="mt-2 text-sm leading-6 text-slate-300">
-            Se quiser considerar retirada de pro-labore, informe um valor a
-            partir de {formatCurrency(PISO_PRO_LABORE_2026)} para calcular INSS,
+            Se quiser considerar retirada de pró-labore, informe um valor a
+            partir de {formatCurrency(PISO_PRO_LABORE)} para calcular INSS,
             IR e DARF.
           </p>
 
@@ -1274,7 +1308,7 @@ function ResultadoFinalLucroPresumidoCard({
               onChange={(event) =>
                 setProLabore(formatCurrencyFromDigits(event.target.value))
               }
-              placeholder={formatCurrency(PISO_PRO_LABORE_2026)}
+              placeholder={formatCurrency(PISO_PRO_LABORE)}
               className="h-12 rounded-2xl border border-white/10 bg-slate-950/80 px-4 text-sm text-white outline-none transition-colors duration-300 placeholder:text-slate-500 focus:border-cyan-300/45"
             />
             <button
@@ -1294,13 +1328,18 @@ function ResultadoFinalLucroPresumidoCard({
           ) : null}
 
           {darfResult ? (
-            <div className="mt-3 grid gap-2 text-xs sm:grid-cols-3">
+            <div className="mt-3 grid gap-2 text-xs sm:grid-cols-2">
               <span className="rounded-xl border border-white/8 bg-white/5 px-3 py-2 text-slate-200">
                 INSS {formatCurrency(darfResult.inss)}
               </span>
               <span className="rounded-xl border border-white/8 bg-white/5 px-3 py-2 text-slate-200">
                 IR {formatCurrency(darfResult.irpf)}
               </span>
+              {darfResult.cpp > 0 ? (
+                <span className="rounded-xl border border-white/8 bg-white/5 px-3 py-2 text-slate-200">
+                  INSS patronal {formatCurrency(darfResult.cpp)}
+                </span>
+              ) : null}
               <span className="rounded-xl border border-white/8 bg-white/5 px-3 py-2 text-slate-200">
                 DARF {formatCurrency(darfResult.totalDarf)}
               </span>
@@ -1316,9 +1355,9 @@ function ResultadoFinalLucroPresumidoCard({
           <div className="mt-3 grid gap-2">
             <div className="rounded-xl border border-white/8 bg-slate-950/45 px-3 py-2">
               <div className="flex items-center justify-between gap-3 text-sm">
-                <span className="text-slate-300">Valor da NFS-e</span>
+                <span className="text-slate-300">Valor total da nota</span>
                 <span className="font-semibold text-white">
-                  {formatCurrency(lpResult.valorNfse)}
+                  {formatCurrency(lpResult.valorTotalNota)}
                 </span>
               </div>
             </div>
@@ -1327,12 +1366,12 @@ function ResultadoFinalLucroPresumidoCard({
                 <span className="text-slate-300">
                   Impostos mensais da nota
                 </span>
-                <span className="font-semibold text-orange-100">
+                <span className="shrink-0 whitespace-nowrap font-semibold text-orange-100">
                   - {formatCurrency(totalMensalNota)}
                 </span>
               </div>
               <p className="mt-1 text-xs text-slate-500">
-                PIS, COFINS e ISS.
+                {impostosMensais.join(", ")}.
               </p>
             </div>
             <div className="rounded-xl border border-orange-300/20 bg-orange-400/10 px-3 py-2">
@@ -1340,19 +1379,19 @@ function ResultadoFinalLucroPresumidoCard({
                 <span className="text-orange-100">
                   IRPJ e CSLL do trimestre
                 </span>
-                <span className="font-semibold text-orange-50">
+                <span className="shrink-0 whitespace-nowrap font-semibold text-orange-50">
                   - {formatCurrency(totalTrimestralNota)}
                 </span>
               </div>
               <p className="mt-1 text-xs leading-5 text-orange-100/80">
-                Valores proporcionais a NFS-e, mas apurados no fechamento
+                Valores proporcionais à nota, mas apurados no fechamento
                 trimestral.
               </p>
             </div>
             <div className="rounded-xl border border-white/8 bg-slate-950/45 px-3 py-2">
               <div className="flex items-center justify-between gap-3 text-sm">
-                <span className="text-slate-300">DARF pro-labore</span>
-                <span className="font-semibold text-orange-100">
+                <span className="text-slate-300">DARF pró-labore</span>
+                <span className="shrink-0 whitespace-nowrap font-semibold text-orange-100">
                   - {formatCurrency(darf)}
                 </span>
               </div>
@@ -1360,7 +1399,7 @@ function ResultadoFinalLucroPresumidoCard({
             <div className="rounded-xl border border-cyan-300/15 bg-cyan-300/8 px-3 py-2">
               <div className="flex items-center justify-between gap-3 text-sm">
                 <span className="font-semibold text-cyan-100">
-                  Liquido estimado
+                  Líquido estimado
                 </span>
                 <span className="font-semibold text-white">
                   {formatCurrency(liquidoComDarf)}
@@ -1368,7 +1407,7 @@ function ResultadoFinalLucroPresumidoCard({
               </div>
               <p className="mt-1 text-xs text-cyan-100/70">
                 Carga total: {formatCurrency(totalComDarf)} |{" "}
-                {formatPercent(cargaTotalPercent)}
+                {formatPercent(roundCurrency(cargaTotalPercent))}
               </p>
             </div>
           </div>
@@ -1387,7 +1426,21 @@ function ResultadoFinalLucroPresumidoCard({
   );
 }
 
+const semInscricao = () => () => {};
+
 export default function SimulatorModePicker() {
+  // No servidor nao ha "hoje" do usuario: o periodo certo entra ao abrir a pagina.
+  const periodoAtual = useSyncExternalStore<Periodo>(
+    semInscricao,
+    () => periodoDaData(new Date()),
+    () => "ate-fev-2027",
+  );
+  const [periodoEscolhido, setPeriodoEscolhido] = useState<Periodo | null>(null);
+  const periodo = periodoEscolhido ?? periodoAtual;
+  const [lpAtividade, setLpAtividade] =
+    useState<AtividadePresumido>("servicos");
+  const [lpReducao, setLpReducao] = useState(0);
+  const [lpCbsInclusa, setLpCbsInclusa] = useState(false);
   const [selectedRegime, setSelectedRegime] =
     useState<RegimeId>("simples-nacional");
   const [selectedSimplesPath, setSelectedSimplesPath] =
@@ -1421,6 +1474,10 @@ export default function SimulatorModePicker() {
   const [lpFaturamentoMensal, setLpFaturamentoMensal] = useState("");
   const [lpExportacaoServico, setLpExportacaoServico] = useState("");
   const [lpAliquotaIss, setLpAliquotaIss] = useState("");
+  const atividadeLp = atividadesPresumido.find(
+    (item) => item.id === lpAtividade,
+  )!;
+  const lpSemIss = lpExportacaoServico === "sim" || !atividadeLp.iss;
   const [lpResult, setLpResult] = useState<LucroPresumidoResultado | null>(
     null,
   );
@@ -1472,7 +1529,7 @@ export default function SimulatorModePicker() {
 
       if (opening > today) {
         setIsRbtConfirmed(false);
-        setRbtError("Datas futuras nao contam para este calculo.");
+        setRbtError("Datas futuras não contam para este cálculo.");
         return;
       }
 
@@ -1538,22 +1595,26 @@ export default function SimulatorModePicker() {
 
     const proLaboreValue = parseCurrency(proLabore);
 
-    if (proLaboreValue < PISO_PRO_LABORE_2026) {
+    if (proLaboreValue < PISO_PRO_LABORE) {
       setProLaboreError(
-        `Informe um pro-labore de pelo menos ${formatCurrency(
-          PISO_PRO_LABORE_2026,
+        `Informe um pró-labore de pelo menos ${formatCurrency(
+          PISO_PRO_LABORE,
         )}.`,
       );
       return;
     }
 
     try {
-      setDarfResult(calcularDarfProLabore(proLaboreValue));
+      // No Anexo IV e no Presumido o INSS patronal e pago junto, fora do DAS.
+      const comPatronal =
+        selectedRegime === "lucro-presumido" ||
+        dasResult?.padrao.anexoUsado === 4;
+      setDarfResult(calcularDarfProLabore(proLaboreValue, comPatronal));
     } catch (error) {
       setProLaboreError(
         error instanceof Error
           ? error.message
-          : "Nao foi possivel calcular o DARF.",
+          : "Não foi possível calcular o DARF.",
       );
     }
   }
@@ -1577,13 +1638,13 @@ export default function SimulatorModePicker() {
       setDasError(
         selectedSimplesPath === "cnae"
           ? "A busca por CNAE ainda precisa do de-para para apontar o anexo correto."
-          : "Selecione um anexo valido antes de calcular.",
+          : "Selecione um anexo válido antes de calcular.",
       );
       return;
     }
 
     if (!exportacaoServico || faturamentoValue <= 0) {
-      setDasError("Informe exportacao para o exterior e faturamento mensal.");
+      setDasError("Informe exportação para o exterior e faturamento mensal.");
       return;
     }
 
@@ -1594,6 +1655,7 @@ export default function SimulatorModePicker() {
           exportacaoServico: exportacaoServico === "sim",
           faturamento: faturamentoValue,
           rbt12: rbt12Value,
+          periodo,
         }),
       );
       setShowFinalResult(false);
@@ -1609,7 +1671,7 @@ export default function SimulatorModePicker() {
       setDasError(
         error instanceof Error
           ? error.message
-          : "Nao foi possivel calcular o DAS.",
+          : "Não foi possível calcular o DAS.",
       );
     }
   }
@@ -1625,7 +1687,7 @@ export default function SimulatorModePicker() {
     const aliquotaIss = Number(lpAliquotaIss.replace(",", "."));
 
     if (!lpExportacaoServico) {
-      setLpError("Informe se a operacao e exportacao para o exterior.");
+      setLpError("Informe se a operação é exportação para o exterior.");
       return;
     }
 
@@ -1636,6 +1698,10 @@ export default function SimulatorModePicker() {
           faturamentoMensal: faturamentoValue,
           exportacaoServico: lpExportacaoServico === "sim",
           aliquotaIssPercent: lpExportacaoServico === "sim" ? 0 : aliquotaIss,
+          periodo,
+          atividade: lpAtividade,
+          reducaoCbsPercent: lpReducao,
+          cbsInclusa: lpCbsInclusa,
         }),
       );
       setCalculationPulse(false);
@@ -1647,22 +1713,22 @@ export default function SimulatorModePicker() {
       setLpError(
         error instanceof Error
           ? error.message
-          : "Nao foi possivel calcular o Lucro Presumido.",
+          : "Não foi possível calcular o Lucro Presumido.",
       );
     }
   }
 
   return (
-    <section className="surface-card rounded-[28px] border border-white/10 p-6 md:p-8">
+    <section className="surface-card rounded-[28px] border border-white/10 p-5 md:p-8">
       <p className="text-[11px] uppercase tracking-[0.28em] text-orange-200">
         Entrada de dados
       </p>
       <h2 className="mt-4 text-3xl font-semibold text-white">
-        Qual regime voce quer simular?
+        Qual regime você quer simular?
       </h2>
       <p className="mt-4 max-w-3xl text-sm leading-7 text-slate-300">
-        A simulacao comeca pela escolha do regime. A partir dessa resposta, a
-        ferramenta libera apenas os campos que fazem sentido para o calculo.
+        A simulação começa pela escolha do regime. A partir dessa resposta, a
+        ferramenta libera apenas os campos que fazem sentido para o cálculo.
       </p>
 
       <div className="mt-7 grid gap-4 lg:grid-cols-2">
@@ -1683,7 +1749,7 @@ export default function SimulatorModePicker() {
                 setLpError("");
                 setProLaboreError("");
               }}
-              className={`min-h-32 rounded-3xl border p-5 text-left transition-all duration-300 ${
+              className={`flex flex-col justify-start rounded-3xl border p-5 text-left transition-all duration-300 ${
                 isActive
                   ? "border-cyan-300/35 bg-cyan-300/10 text-white shadow-[0_16px_40px_rgba(34,211,238,0.12)]"
                   : "border-white/10 bg-white/5 text-slate-300 hover:border-white/20 hover:bg-white/8"
@@ -1717,8 +1783,45 @@ export default function SimulatorModePicker() {
         })}
       </div>
 
+      <fieldset className="mt-6 rounded-3xl border border-white/8 bg-slate-950/55 p-5 md:p-6">
+        <legend className="sr-only">Mês da simulação</legend>
+        <p className="text-[11px] uppercase tracking-[0.28em] text-cyan-200">
+          Mês da simulação
+        </p>
+        <div className="mt-4 grid gap-3 md:grid-cols-2">
+          {periodos.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              aria-pressed={item.id === periodo}
+              onClick={() => {
+                setPeriodoEscolhido(item.id);
+                setDasResult(null);
+                setLpResult(null);
+                clearFinalResult();
+              }}
+              className={`rounded-2xl border px-4 py-3 text-left transition-all duration-300 ${
+                item.id === periodo
+                  ? "border-cyan-300/35 bg-cyan-300/10 text-white"
+                  : "border-white/10 bg-white/5 text-slate-300 hover:border-white/20 hover:bg-white/8"
+              }`}
+            >
+              <span className="block text-sm font-semibold">{item.titulo}</span>
+              <span className="mt-1 block text-xs leading-5 text-slate-400">
+                {item.descricao}
+              </span>
+            </button>
+          ))}
+        </div>
+        <p className="mt-4 text-sm leading-6 text-slate-400">
+          A cobrança de CBS e IBS começa em 1º de março de 2027, por acordo
+          homologado no STF que ainda depende de confirmação do Plenário. As
+          alíquotas usadas são 10,4% de CBS e 0,1% de IBS.
+        </p>
+      </fieldset>
+
       {selectedRegime === "simples-nacional" ? (
-        <div className="mt-6 rounded-3xl border border-white/8 bg-slate-950/55 p-5 md:p-6">
+        <div className="mt-6 rounded-3xl border border-white/8 bg-slate-950/55 p-5 max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:p-0 max-md:mt-8 md:p-6">
           <p className="text-[11px] uppercase tracking-[0.28em] text-cyan-200">
             Deseja simular por
           </p>
@@ -1780,7 +1883,7 @@ export default function SimulatorModePicker() {
               })}
             </div>
 
-            <div className="min-h-64 rounded-3xl border border-white/8 bg-slate-950/60 p-5">
+            <div className="rounded-3xl border border-white/8 bg-slate-950/60 p-5 max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:p-0">
               {selectedSimplesPath === "anexo" ? (
                 <>
                   <p className="text-[11px] uppercase tracking-[0.26em] text-orange-200">
@@ -1862,15 +1965,15 @@ export default function SimulatorModePicker() {
 
                       {!selectedCnae.permitido ? (
                         <p className="mt-4 rounded-2xl border border-orange-300/20 bg-orange-400/10 p-3 text-sm leading-6 text-orange-100">
-                          Esta atividade esta marcada como nao permitida para
-                          seguir na simulacao do Simples Nacional.
+                          Esta atividade está marcada como não permitida para
+                          seguir na simulação do Simples Nacional.
                         </p>
                       ) : (
                         <div className="mt-4">
                           <p className="text-[11px] uppercase tracking-[0.22em] text-slate-400">
                             {selectedCnae.anexosPossiveis.length > 1
-                              ? "Escolha como levar para o calculo"
-                              : "Anexo aplicado no calculo"}
+                              ? "Escolha como levar para o cálculo"
+                              : "Anexo aplicado no cálculo"}
                           </p>
                           <div className="mt-3 grid gap-2 sm:grid-cols-2">
                             {selectedCnae.anexosPossiveis.map((anexo) => {
@@ -1888,12 +1991,12 @@ export default function SimulatorModePicker() {
                                   {canChoose ? (
                                     <span className="ml-2 text-xs text-cyan-100">
                                       {anexo === 1
-                                        ? "comercio"
+                                        ? "comércio"
                                         : anexo === 2
-                                          ? "industria"
+                                          ? "indústria"
                                           : anexo === 4
-                                            ? "construcao/obra"
-                                            : "servico"}
+                                            ? "construção/obra"
+                                            : "serviço"}
                                     </span>
                                   ) : (
                                     <span className="ml-2 text-xs text-cyan-100">
@@ -1981,7 +2084,7 @@ export default function SimulatorModePicker() {
                   ) : (
                     <div className="mt-5 rounded-2xl border border-cyan-300/12 bg-cyan-300/6 p-4">
                       <p className="text-sm leading-7 text-slate-200">
-                        Pesquise pelo numero do CNAE ou por palavras da
+                        Pesquise pelo número do CNAE ou por palavras da
                         atividade. Depois escolha o CNAE para definir o anexo.
                       </p>
                     </div>
@@ -1991,17 +2094,27 @@ export default function SimulatorModePicker() {
             </div>
           </div>
 
+          {periodo === "desde-mar-2027" &&
+          (selectedSimplesPath === "anexo"
+            ? selectedAnexo === "anexo-2"
+            : selectedCnaeAnexo === 2) ? (
+            <p className="mt-5 rounded-2xl border border-orange-300/20 bg-orange-400/10 p-4 text-sm leading-6 text-orange-100">
+              Com a reforma, a maior parte da indústria passa do Anexo II para o
+              Anexo I. O Anexo II fica só para produtos que continuam com IPI.
+              Confira o NCM do produto antes de usar este resultado.
+            </p>
+          ) : null}
           {shouldShowRbtStep ? (
-            <div className="mt-5 rounded-3xl border border-white/8 bg-slate-950/60 p-5">
+            <div className="mt-5 rounded-3xl border border-white/8 bg-slate-950/60 p-5 max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:p-0 max-md:mt-8">
               <p className="text-[11px] uppercase tracking-[0.28em] text-cyan-200">
                 Faturamento RBT12
               </p>
               <h3 className="mt-4 text-2xl font-semibold text-white">
-                Voce deseja informar a RBT12?
+                Você deseja informar a RBT12?
               </h3>
               <p className="mt-3 max-w-3xl text-sm leading-7 text-slate-300">
-                RBT12 e a soma do faturamento bruto dos ultimos 12 meses. Esse
-                dado ajuda a definir a faixa e a aliquota do Simples Nacional.
+                RBT12 é a soma do faturamento bruto dos últimos 12 meses. Esse
+                dado ajuda a definir a faixa e a alíquota do Simples Nacional.
               </p>
 
               <div className="mt-5 grid gap-4 md:grid-cols-2">
@@ -2014,7 +2127,7 @@ export default function SimulatorModePicker() {
                     },
                     {
                       id: "nao-sei",
-                      title: "Nao sei a RBT12",
+                      title: "Não sei a RBT12",
                       description:
                         "Informar a data de abertura para preparar a estimativa.",
                       icon: CalendarDays,
@@ -2072,7 +2185,7 @@ export default function SimulatorModePicker() {
                   })}
               </div>
 
-              <div className="mt-5 rounded-3xl border border-white/8 bg-slate-950/70 p-5">
+              <div className="mt-5 rounded-3xl border border-white/8 bg-slate-950/70 p-5 max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:p-0">
                 {selectedRbtPath === "informar" ? (
                   <div className="grid items-end gap-4 md:grid-cols-[1fr_auto]">
                     <label className="block">
@@ -2128,8 +2241,8 @@ export default function SimulatorModePicker() {
                     </label>
 
                     <p className="rounded-2xl border border-cyan-300/12 bg-cyan-300/6 p-3 text-sm leading-6 text-slate-200">
-                      Se a empresa ainda nao estiver aberta, coloque a data de
-                      hoje. No mes atual, a RBT12 sera estimada pelo faturamento
+                      Se a empresa ainda não estiver aberta, coloque a data de
+                      hoje. No mês atual, a RBT12 será estimada pelo faturamento
                       mensal x 12.
                     </p>
 
@@ -2220,35 +2333,35 @@ export default function SimulatorModePicker() {
               isRbtConfirmed &&
               usesCurrentMonthAsRbtBase ? (
                 <p className="mt-4 rounded-2xl border border-cyan-300/12 bg-cyan-300/6 p-4 text-sm leading-7 text-slate-200">
-                  Como a abertura esta no mes atual, a RBT12 sera calculada
+                  Como a abertura está no mês atual, a RBT12 será calculada
                   automaticamente como faturamento mensal multiplicado por 12.
                 </p>
               ) : null}
 
             {shouldShowDasFields ? (
               <div
-                className={`mt-5 rounded-3xl border border-white/8 bg-slate-950/60 p-5 transition-all duration-300 ${
+                className={`mt-5 rounded-3xl border border-white/8 bg-slate-950/60 p-5 max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:p-0 max-md:mt-8 transition-all duration-300 ${
                   calculationPulse
                     ? "border-cyan-300/35 shadow-[0_0_34px_rgba(34,211,238,0.14)]"
                     : ""
                 }`}
               >
                 <p className="text-[11px] uppercase tracking-[0.28em] text-cyan-200">
-                  Calculo do DAS
+                  Cálculo do DAS
                 </p>
                 <h3 className="mt-4 text-2xl font-semibold text-white">
-                  Informe os dados do mes.
+                  Informe os dados do mês.
                 </h3>
 
                 <div className="mt-5 grid items-end gap-4 md:grid-cols-[0.9fr_1fr_auto]">
                   <div>
                     <span className="text-[11px] uppercase tracking-[0.22em] text-slate-400">
-                      E exportacao para o exterior?
+                      É exportação?
                     </span>
                     <div className="mt-3 grid h-12 grid-cols-2 rounded-2xl border border-white/10 bg-slate-950/80 p-1">
                       {[
                         { value: "sim", label: "Sim" },
-                        { value: "nao", label: "Nao" },
+                        { value: "nao", label: "Não" },
                       ].map((option) => {
                         const isActive = exportacaoServico === option.value;
 
@@ -2311,15 +2424,15 @@ export default function SimulatorModePicker() {
                 ) : null}
 
                 {dasResult ? (
-                  <div className="mt-5 grid gap-4">
+                  <div className="mt-5 grid gap-4 *:min-w-0">
                     <ResultadoDasCard
                       resultado={dasResult.padrao}
-                      title="Calculo padrao"
+                      title="Cálculo padrão"
                     />
                     {dasResult.fatorR ? (
                       <ResultadoDasCard
                         resultado={dasResult.fatorR}
-                        title="Calculo com Fator R"
+                        title="Cálculo com Fator R"
                       />
                     ) : null}
 
@@ -2330,7 +2443,7 @@ export default function SimulatorModePicker() {
                             Resultado
                           </p>
                           <p className="mt-2 text-sm leading-6 text-slate-300">
-                            Resumo do faturamento, impostos e liquido estimado.
+                            Resumo do faturamento, impostos e líquido estimado.
                           </p>
                         </div>
                         <div className="flex flex-wrap gap-2">
@@ -2356,7 +2469,8 @@ export default function SimulatorModePicker() {
                           <ResultadoFinalCard
                             darfResult={darfResult}
                             dasResult={dasResult}
-                            exportacaoServico={exportacaoServico === "sim"}
+                            periodo={periodo}
+                          exportacaoServico={exportacaoServico === "sim"}
                             faturamentoMensal={faturamentoMensal}
                             onCalcularDarf={handleCalcularDarf}
                             proLabore={proLabore}
@@ -2381,7 +2495,8 @@ export default function SimulatorModePicker() {
                 <AnaliseTributariaSimplesCard
                   darfResult={darfResult}
                   dasResult={dasResult}
-                  exportacaoServico={exportacaoServico === "sim"}
+                  periodo={periodo}
+                    exportacaoServico={exportacaoServico === "sim"}
                   faturamentoMensal={faturamentoMensal}
                   setShowTaxAnalysis={setShowSnTaxAnalysis}
                   showTaxAnalysis={showSnTaxAnalysis}
@@ -2395,7 +2510,7 @@ export default function SimulatorModePicker() {
 
       {selectedRegime === "lucro-presumido" ? (
         <div
-          className={`mt-6 rounded-3xl border border-white/8 bg-slate-950/55 p-5 transition-all duration-300 md:p-6 ${
+          className={`mt-6 rounded-3xl border border-white/8 bg-slate-950/55 p-5 max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:p-0 max-md:mt-8 transition-all duration-300 md:p-6 ${
             calculationPulse
               ? "border-cyan-300/35 shadow-[0_0_34px_rgba(34,211,238,0.14)]"
               : ""
@@ -2407,19 +2522,20 @@ export default function SimulatorModePicker() {
                 Lucro Presumido
               </p>
               <h3 className="mt-4 text-2xl font-semibold text-white">
-                Simule os impostos proporcionais da NFS-e.
+                Simule os impostos de uma nota.
               </h3>
               <p className="mt-3 text-sm leading-7 text-slate-300">
-                Neste caminho sao considerados PIS, COFINS, ISS, CSLL, IRPJ e o
-                adicional de IRPJ. Para IRPJ e CSLL, o faturamento mensal e
-                usado como media do trimestre e a receita trimestral e estimada
-                multiplicando esse valor por 3.
+                {periodo === "desde-mar-2027"
+                  ? "A conta inclui CBS, IBS, ISS, CSLL e IRPJ com o adicional."
+                  : "A conta inclui PIS, COFINS, ISS, CSLL e IRPJ com o adicional."}{" "}
+                IRPJ e CSLL são trimestrais: o faturamento mensal é multiplicado
+                por 3 para estimar o trimestre.
               </p>
 
               <div className="mt-5 grid gap-3">
                 {[
-                  "Receita trimestral estimada pelo faturamento mensal x 3",
-                  "Base presumida de 32% sobre a receita trimestral",
+                  `Presunção de ${atividadeLp.irpj}% para o IRPJ e ${atividadeLp.csll}% para a CSLL`,
+                  "Acima de R$ 1,25 milhão no trimestre, a presunção aumenta sobre o que passar",
                   "IRPJ e CSLL proporcionais ao peso da nota no trimestre",
                 ].map((item) => (
                   <div
@@ -2432,15 +2548,76 @@ export default function SimulatorModePicker() {
               </div>
             </div>
 
-            <div className="rounded-3xl border border-white/8 bg-slate-950/70 p-5">
+            <div className="rounded-3xl border border-white/8 bg-slate-950/70 p-5 max-md:rounded-none max-md:border-0 max-md:bg-transparent max-md:p-0">
               <p className="text-[11px] uppercase tracking-[0.26em] text-orange-200">
-                Entrada de dados LP
+                Dados da nota
               </p>
 
-              <div className="mt-5 grid gap-4 md:grid-cols-2">
+              <div className="mt-5 grid gap-4 *:min-w-0 md:grid-cols-2">
+                <label className="block md:col-span-2">
+                  <span className="text-[11px] uppercase tracking-[0.22em] text-slate-400">
+                    Atividade
+                  </span>
+                  <select
+                    value={lpAtividade}
+                    onChange={(event) => {
+                      setLpAtividade(event.target.value as AtividadePresumido);
+                      setLpResult(null);
+                      setLpError("");
+                    }}
+                    className="mt-3 h-12 w-full rounded-2xl border border-white/10 bg-slate-950/80 px-4 text-sm text-white outline-none transition-colors duration-300 focus:border-cyan-300/45"
+                  >
+                    {atividadesPresumido.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.titulo}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                {periodo === "desde-mar-2027" ? (
+                  <>
                 <label className="block">
                   <span className="text-[11px] uppercase tracking-[0.22em] text-slate-400">
-                    Valor da NFS-e
+                    Redução de CBS e IBS
+                  </span>
+                  <select
+                    value={lpReducao}
+                    onChange={(event) => {
+                      setLpReducao(Number(event.target.value));
+                      setLpResult(null);
+                    }}
+                    className="mt-3 h-12 w-full rounded-2xl border border-white/10 bg-slate-950/80 px-4 text-sm text-white outline-none transition-colors duration-300 focus:border-cyan-300/45"
+                  >
+                    {reducoesCbs.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.titulo}: {item.exemplo}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="block">
+                  <span className="text-[11px] uppercase tracking-[0.22em] text-slate-400">
+                    CBS e IBS no preço
+                  </span>
+                  <select
+                    value={lpCbsInclusa ? "dentro" : "fora"}
+                    onChange={(event) => {
+                      setLpCbsInclusa(event.target.value === "dentro");
+                      setLpResult(null);
+                    }}
+                    className="mt-3 h-12 w-full rounded-2xl border border-white/10 bg-slate-950/80 px-4 text-sm text-white outline-none transition-colors duration-300 focus:border-cyan-300/45"
+                  >
+                    <option value="fora">Somados ao valor informado</option>
+                    <option value="dentro">Já incluídos no valor informado</option>
+                  </select>
+                </label>
+                  </>
+                ) : null}
+
+                <label className="block">
+                  <span className="text-[11px] uppercase tracking-[0.22em] text-slate-400">
+                    Valor da nota
                   </span>
                   <input
                     inputMode="numeric"
@@ -2477,7 +2654,7 @@ export default function SimulatorModePicker() {
                     className="mt-3 h-12 w-full rounded-2xl border border-white/10 bg-slate-950/80 px-4 text-sm text-white outline-none transition-colors duration-300 placeholder:text-slate-500 focus:border-cyan-300/45"
                   />
                   <span className="mt-2 block text-xs leading-5 text-slate-400">
-                    Esse valor sera usado como media mensal para estimar o
+                    Esse valor será usado como média mensal para estimar o
                     trimestre multiplicando por 3 para IRPJ e CSLL.
                   </span>
                 </label>
@@ -2486,12 +2663,12 @@ export default function SimulatorModePicker() {
               <div className="mt-4 grid items-end gap-4 md:grid-cols-[1fr_0.75fr_auto]">
                 <div>
                   <span className="text-[11px] uppercase tracking-[0.22em] text-slate-400">
-                    E exportacao para o exterior?
+                    É exportação?
                   </span>
                   <div className="mt-3 grid h-12 grid-cols-2 rounded-2xl border border-white/10 bg-slate-950/80 p-1">
                     {[
                       { value: "sim", label: "Sim" },
-                      { value: "nao", label: "Nao" },
+                      { value: "nao", label: "Não" },
                     ].map((option) => {
                       const isActive = lpExportacaoServico === option.value;
 
@@ -2522,13 +2699,13 @@ export default function SimulatorModePicker() {
 
                 <label className="block">
                   <span className="text-[11px] uppercase tracking-[0.22em] text-slate-400">
-                    ISS municipal
+                    ISS (%)
                   </span>
                   <input
                     inputMode="decimal"
                     type="text"
-                    value={lpAliquotaIss}
-                    disabled={lpExportacaoServico === "sim"}
+                    value={lpSemIss ? "" : lpAliquotaIss}
+                    disabled={lpSemIss}
                     onChange={(event) => {
                       setLpAliquotaIss(
                         event.target.value.replace(/[^\d,.]/g, ""),
@@ -2537,7 +2714,7 @@ export default function SimulatorModePicker() {
                       setLpError("");
                     }}
                     placeholder={
-                      lpExportacaoServico === "sim" ? "Isento" : "2,00 a 5,00"
+                      lpSemIss ? "Não se aplica" : "2,00 a 5,00"
                     }
                     className="mt-3 h-12 w-full rounded-2xl border border-white/10 bg-slate-950/80 px-4 text-sm text-white outline-none transition-colors duration-300 placeholder:text-slate-500 focus:border-cyan-300/45 disabled:cursor-not-allowed disabled:opacity-45"
                   />
@@ -2555,9 +2732,8 @@ export default function SimulatorModePicker() {
 
               {lpExportacaoServico === "sim" ? (
                 <p className="mt-4 rounded-2xl border border-cyan-300/12 bg-cyan-300/6 p-3 text-sm leading-6 text-slate-200">
-                  Na exportacao de servicos, este simulador considera PIS,
-                  COFINS e ISS como isentos, mantendo IRPJ e CSLL proporcionais
-                  a nota.
+                  Na exportação não há PIS, COFINS, CBS, IBS nem ISS. Ficam IRPJ e
+                  CSLL, proporcionais à nota.
                 </p>
               ) : null}
 
@@ -2570,7 +2746,7 @@ export default function SimulatorModePicker() {
           </div>
 
           {lpResult ? (
-            <div className="mt-5 grid gap-4">
+            <div className="mt-5 grid gap-4 *:min-w-0">
               <ResultadoLucroPresumidoCard resultado={lpResult} />
 
               <ResultadoFinalLucroPresumidoCard
@@ -2588,11 +2764,15 @@ export default function SimulatorModePicker() {
 
               <div className="rounded-3xl border border-white/10 bg-slate-950/70 p-4">
                 <p className="text-[11px] uppercase tracking-[0.24em] text-orange-200">
-                  Analise tributaria
+                  O que não está na conta
                 </p>
                 <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-300">
-                  Em desenvolvimento. Este caminho ainda precisa de informacoes
-                  complementares para uma leitura tributaria mais precisa.
+                  {atividadeLp.iss
+                    ? "Folha de funcionários e tributos retidos pelo cliente."
+                    : "ICMS, IPI e folha de funcionários. ICMS e IPI dependem do estado e do produto."}{" "}
+                  {periodo === "desde-mar-2027"
+                    ? "Os créditos de CBS e IBS das suas compras também ficam de fora: eles diminuem o valor a pagar na guia."
+                    : ""}
                 </p>
               </div>
             </div>

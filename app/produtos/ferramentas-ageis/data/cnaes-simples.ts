@@ -10603,11 +10603,11 @@ export const cnaesSimples = [
   {
     "cnae": "8650004",
     "descricao": "ATIVIDADES DE FISIOTERAPIA",
-    "anexoPadrao": 3,
+    "anexoPadrao": 5,
     "anexosPossiveis": [
-      3
+      5
     ],
-    "observacao": "Validado, apenas anexo 3",
+    "observacao": "Anexo V, ou Anexo III quando o Fator R chega a 28%.",
     "permitido": true
   },
   {

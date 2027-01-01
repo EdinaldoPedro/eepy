@@ -54,8 +54,8 @@ async function resolveUnrarCommand() {
 function rarErrorMessage(error: unknown) {
   if (error && typeof error === "object" && "code" in error && error.code === "ENOENT") {
     return process.platform === "win32"
-      ? "UnRAR nao encontrado no servidor. Instale o WinRAR ou configure NFCE_UNRAR_PATH com o caminho do UnRAR.exe."
-      : "UnRAR nao encontrado no servidor. Instale com: sudo apt install unrar";
+      ? "UnRAR não encontrado no servidor. Instale o WinRAR ou configure NFCE_UNRAR_PATH com o caminho do UnRAR.exe."
+      : "UnRAR não encontrado no servidor. Instale com: sudo apt install unrar";
   }
 
   return error instanceof Error ? error.message : "Falha ao extrair RAR.";
@@ -96,7 +96,7 @@ export async function POST(request: Request) {
   const archive = formData.get("file");
 
   if (!(archive instanceof File)) {
-    return NextResponse.json({ error: "Arquivo RAR nao recebido." }, { status: 400 });
+    return NextResponse.json({ error: "Arquivo RAR não recebido." }, { status: 400 });
   }
 
   const workdir = path.join(tmpdir(), `eepy-rar-${randomUUID()}`);
@@ -114,7 +114,8 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ files });
   } catch (error) {
-    return NextResponse.json({ error: rarErrorMessage(error) }, { status: 500 });
+    console.error("Falha ao abrir RAR:", rarErrorMessage(error));
+    return NextResponse.json({ error: "Não foi possível abrir este RAR. Extraia os arquivos e envie os XMLs ou um ZIP." }, { status: 500 });
   } finally {
     await rm(workdir, { recursive: true, force: true });
   }

@@ -21,9 +21,9 @@ export const toolCatalog: ToolCatalogItem[] = [
     slug: "simulador-impostos",
     title: "Simulador de Impostos SN e LP",
     summary:
-      "Primeira ferramenta ativa da Linha agio, criada para transformar simulacoes fiscais em um fluxo mais visual e organizado.",
+      "Primeira ferramenta ativa da Linha Ágil, criada para transformar simulacoes fiscais em um fluxo mais visual e organizado.",
     status: "disponivel",
-    href: "/produtos/ferramentas-agies/simulador-impostos-sn-lp",
+    href: "/produtos/ferramentas-ageis/simulador-impostos-sn-lp",
     tags: ["Simples Nacional", "Lucro Presumido", "TypeScript"],
     note: "Estou levando a logica fiscal antiga para uma experiencia web mais clara.",
   },
@@ -31,9 +31,9 @@ export const toolCatalog: ToolCatalogItem[] = [
     slug: "valor-bruto",
     title: "Valor bruto",
     summary:
-      "Uma futura ferramenta para apoiar calculos financeiros do dia a dia, mantendo a mesma linguagem da Linha agio.",
+      "Uma futura ferramenta para apoiar calculos financeiros do dia a dia, mantendo a mesma linguagem da Linha Ágil.",
     status: "em-breve",
-    href: "/produtos/ferramentas-agies/valor-bruto",
+    href: "/produtos/ferramentas-ageis/valor-bruto",
     tags: ["Em breve", "Financeiro", "Cálculo"],
     note: "Ideia mapeada para entrar como proxima entrega.",
   },
@@ -50,7 +50,7 @@ export const simulationModes: SimulationMode[] = [
       "Faturamento mensal ou RBT12",
       "Contexto para sugerir enquadramento",
     ],
-    source: "Base propria da Linha agio para consulta por atividade.",
+    source: "Base propria da Linha Ágil para consulta por atividade.",
   },
   {
     id: "simples-anexo",

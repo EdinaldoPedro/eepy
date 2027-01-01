@@ -126,7 +126,7 @@ function buildPrintableReport(
 <html lang="pt-BR">
 <head>
   <meta charset="utf-8" />
-  <title>Relatorio - Valor bruto NFS-e</title>
+  <title>Relatório - Valor bruto NFS-e</title>
   <style>
     * { box-sizing: border-box; }
     body { margin: 0; color: #0f172a; font-family: Arial, sans-serif; background: #f8fafc; }
@@ -164,25 +164,25 @@ function buildPrintableReport(
 <body>
   <main>
     <header>
-      <h1>Composicao do valor bruto da NFS-e</h1>
-      <p class="meta">Relatorio gerado em ${escapeHtml(generatedAt)} pela Linha agio / eepy.</p>
+      <h1>Composição do valor bruto da NFS-e</h1>
+      <p class="meta">Relatório gerado em ${escapeHtml(generatedAt)} pela Linha Ágil / eepy.</p>
     </header>
 
     <section class="summary">
-      <div class="box"><div class="label">Valor liquido desejado</div><div class="value">${escapeHtml(money(resultado.valorLiquidoDesejado))}</div></div>
+      <div class="box"><div class="label">Valor líquido desejado</div><div class="value">${escapeHtml(money(resultado.valorLiquidoDesejado))}</div></div>
       <div class="box"><div class="label">Valor bruto da nota</div><div class="value">${escapeHtml(money(resultado.valorBruto))}</div></div>
       <div class="box"><div class="label">Total de descontos</div><div class="value">${escapeHtml(money(resultado.totalDescontos))}</div></div>
-      <div class="box"><div class="label">Liquido final estimado</div><div class="value">${escapeHtml(money(resultado.liquidoFinal))}</div></div>
+      <div class="box"><div class="label">Líquido final estimado</div><div class="value">${escapeHtml(money(resultado.liquidoFinal))}</div></div>
     </section>
 
     <section class="report-section">
-      <h2>Parametros informados</h2>
+      <h2>Parâmetros informados</h2>
       <table>
         <tbody>
-          <tr><th>Aliquota principal</th><td>${escapeHtml(percent(resultado.impostoPrincipalPercent))}</td></tr>
+          <tr><th>Alíquota principal</th><td>${escapeHtml(percent(resultado.impostoPrincipalPercent))}</td></tr>
           <tr><th>Percentual total embutido</th><td>${escapeHtml(percent(resultado.totalPercentual))}</td></tr>
           <tr><th>Custos fixos embutidos</th><td>${escapeHtml(money(resultado.totalCustosFixos))}</td></tr>
-          <tr><th>Diferenca do liquido desejado</th><td>${escapeHtml(money(resultado.diferencaLiquido))}</td></tr>
+          <tr><th>Diferença do líquido desejado</th><td>${escapeHtml(money(resultado.diferencaLiquido))}</td></tr>
         </tbody>
       </table>
     </section>
@@ -190,7 +190,7 @@ function buildPrintableReport(
     <section class="report-section report-section--long">
       <h2>Custos informados</h2>
       <table>
-        <thead><tr><th>Descricao</th><th>Tipo</th><th>Valor informado</th></tr></thead>
+        <thead><tr><th>Descrição</th><th>Tipo</th><th>Valor informado</th></tr></thead>
         <tbody>${custosInformados}</tbody>
       </table>
     </section>
@@ -204,14 +204,14 @@ function buildPrintableReport(
     </section>
 
     <section class="report-section">
-      <h2>Observacao tecnica</h2>
-      <p class="note">Formula usada: valor bruto = (liquido desejado + custos fixos) / (1 - percentuais totais / 100). Percentuais incidem sobre o valor bruto da NFS-e; custos fixos entram como valor nominal a recompor.</p>
+      <h2>Observação técnica</h2>
+      <p class="note">Fórmula usada: valor bruto = (líquido desejado + custos fixos) / (1 - percentuais totais / 100). Percentuais incidem sobre o valor bruto da NFS-e; custos fixos entram como valor nominal a recompor.</p>
     </section>
   </main>
   <footer class="report-footer">
     <div class="footer-line">
-      <span>eepy / Linha agio</span>
-      <span>Composicao do valor bruto da NFS-e</span>
+      <span>eepy / Linha Ágil</span>
+      <span>Composição do valor bruto da NFS-e</span>
       <span>${escapeHtml(generatedAt)}</span>
     </div>
   </footer>
@@ -234,10 +234,12 @@ export default function ValorBrutoNfseTool() {
         }))
         .filter(
           (custo) =>
-            custo.descricao.trim() &&
-            Number.isFinite(custo.valor) &&
-            custo.valor > 0,
-        ),
+            Number.isFinite(custo.valor) && custo.valor > 0,
+        )
+        .map((custo, index) => ({
+          ...custo,
+          descricao: custo.descricao.trim() || `Custo ${index + 1}`,
+        })),
     [custos],
   );
 
@@ -256,7 +258,7 @@ export default function ValorBrutoNfseTool() {
         error:
           currentError instanceof Error
           ? currentError.message
-          : "Nao foi possivel calcular o valor bruto.",
+          : "Não foi possível calcular o valor bruto.",
       };
     }
   }, [valorLiquido, impostoPrincipal, custosValidos]);
@@ -303,7 +305,7 @@ export default function ValorBrutoNfseTool() {
 
     if (!frameWindow || !frameDocument) {
       iframe.remove();
-      alert("Nao foi possivel preparar o PDF neste navegador.");
+      alert("Não foi possível preparar o PDF neste navegador.");
       return;
     }
 
@@ -363,23 +365,23 @@ export default function ValorBrutoNfseTool() {
   }
 
   return (
-    <div className="grid gap-5 lg:grid-cols-[0.95fr_1.05fr]">
+    <div className="grid gap-5 lg:grid-cols-[1.05fr_0.95fr] lg:items-start">
       <section className="surface-card rounded-[28px] border border-white/10 p-6 md:p-7">
         <p className="text-[11px] uppercase tracking-[0.26em] text-orange-200">
-          Entrada
+          1. Entrada
         </p>
         <h2 className="mt-4 text-2xl font-semibold text-white">
-          Monte o valor que precisa cair na conta
+          Quanto você precisa receber?
         </h2>
         <p className="mt-3 text-sm leading-7 text-slate-300">
-          Informe o liquido desejado, a aliquota total que incide sobre a nota
-          e os custos que precisam ser embutidos na cobranca.
+          Informe o valor líquido, o percentual total de impostos sobre a nota e
+          os custos que quer repassar.
         </p>
 
         <div className="mt-6 grid gap-4 md:grid-cols-2">
           <label className="block">
             <span className="text-xs font-semibold uppercase tracking-[0.22em] text-slate-400">
-              Valor liquido desejado
+              Valor líquido desejado
             </span>
             <input
               value={valorLiquido}
@@ -409,22 +411,27 @@ export default function ValorBrutoNfseTool() {
           </label>
         </div>
 
+        <p className="mt-4 text-sm leading-6 text-slate-300">
+          Notas a partir de março de 2027: no Simples, CBS e IBS já fazem parte
+          do DAS, então use a alíquota do DAS. No Lucro Presumido, CBS e IBS são
+          somados ao valor da nota: não inclua os dois neste percentual.
+        </p>
+
         <div className="mt-7 flex items-center justify-between gap-4">
           <div>
             <p className="text-sm font-semibold text-white">Custos adicionais</p>
             <p className="mt-1 text-xs leading-5 text-slate-400">
-              Use valor fixo para taxa nominal e percentual quando o custo
-              tambem incide sobre o bruto.
+              Use valor fixo para uma taxa em reais e percentual quando o custo
+              for calculado sobre o valor da nota.
             </p>
           </div>
           <button
             type="button"
             onClick={addCusto}
-            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-cyan-300/25 bg-cyan-300/10 text-cyan-50 transition hover:bg-cyan-300/15"
-            aria-label="Adicionar custo"
-            title="Adicionar custo"
+            className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-full border border-cyan-300/25 px-4 text-sm font-semibold bg-cyan-300/10 text-cyan-50 transition hover:bg-cyan-300/15"
           >
-            <Plus className="h-5 w-5" />
+            <Plus className="h-4 w-4" aria-hidden="true" />
+            Adicionar
           </button>
         </div>
 
@@ -434,41 +441,44 @@ export default function ValorBrutoNfseTool() {
               key={custo.id}
               className="rounded-[24px] border border-white/10 bg-slate-950/42 p-4"
             >
-              <div className="grid gap-3 md:grid-cols-[1fr_150px_150px_44px]">
+              <div className="grid grid-cols-[132px_1fr_44px] gap-3 xl:grid-cols-[1fr_132px_130px_44px]">
                 <input
+                  aria-label="Descrição do custo"
                   value={custo.descricao}
                   onChange={(event) =>
                     updateCusto(custo.id, { descricao: event.target.value })
                   }
-                  className="h-11 rounded-2xl border border-white/10 bg-white/5 px-4 text-sm text-white outline-none transition placeholder:text-slate-500 focus:border-cyan-300/50"
-                  placeholder="Descricao do custo"
+                  className="col-span-2 h-11 min-w-0 rounded-2xl border border-white/10 bg-white/5 px-4 text-sm text-white outline-none transition placeholder:text-slate-500 focus:border-cyan-300/50 xl:col-span-1"
+                  placeholder="Descrição do custo"
                 />
                 <select
+                  aria-label="Tipo do custo"
                   value={custo.tipo}
                   onChange={(event) =>
                     updateCusto(custo.id, {
                       tipo: event.target.value as TipoCusto,
                     })
                   }
-                  className="h-11 rounded-2xl border border-white/10 bg-slate-950 px-4 text-sm text-white outline-none transition focus:border-cyan-300/50"
+                  className="h-11 min-w-0 rounded-2xl border border-white/10 bg-slate-950 px-3 text-sm text-white outline-none transition focus:border-cyan-300/50"
                 >
                   <option value="percentual">Percentual</option>
                   <option value="fixo">Valor fixo</option>
                 </select>
                 <input
+                  aria-label="Valor do custo"
                   value={formatCustoValue(custo)}
                   onChange={(event) =>
                     handleCustoValueChange(custo, event.target.value)
                   }
                   onFocus={(event) => event.currentTarget.select()}
-                  className="h-11 rounded-2xl border border-white/10 bg-white/5 px-4 text-sm text-white outline-none transition placeholder:text-slate-500 focus:border-cyan-300/50"
+                  className="col-span-2 h-11 min-w-0 rounded-2xl border border-white/10 bg-white/5 xl:col-span-1 px-4 text-sm text-white outline-none transition placeholder:text-slate-500 focus:border-cyan-300/50"
                   inputMode="numeric"
                   placeholder={custo.tipo === "fixo" ? "R$ 0,00" : "0,00%"}
                 />
                 <button
                   type="button"
                   onClick={() => removeCusto(custo.id)}
-                  className="inline-flex h-11 w-11 items-center justify-center rounded-2xl border border-rose-300/20 bg-rose-300/10 text-rose-100 transition hover:bg-rose-300/15"
+                  className="col-start-3 row-start-1 inline-flex h-11 w-11 items-center justify-center rounded-2xl border xl:col-start-4 border-rose-300/20 bg-rose-300/10 text-rose-100 transition hover:bg-rose-300/15"
                   aria-label="Remover custo"
                   title="Remover custo"
                 >
@@ -485,17 +495,17 @@ export default function ValorBrutoNfseTool() {
           <div className="flex flex-col gap-4 md:flex-row md:items-start md:justify-between">
             <div>
               <p className="text-[11px] uppercase tracking-[0.26em] text-orange-200">
-                Resultado
+                2. Resultado
               </p>
               <h2 className="mt-4 text-2xl font-semibold text-white">
-                Valor bruto da NFS-e
+                Por quanto emitir
               </h2>
             </div>
-            <ReceiptText className="h-8 w-8 text-cyan-200" />
+            <ReceiptText className="hidden h-8 w-8 text-cyan-200 md:block" aria-hidden="true" />
           </div>
 
           {error ? (
-            <div className="mt-6 rounded-2xl border border-rose-300/20 bg-rose-300/10 p-4 text-sm leading-6 text-rose-100">
+            <div role="alert" className="mt-6 rounded-2xl border border-rose-300/20 bg-rose-300/10 p-4 text-sm leading-6 text-rose-100">
               <div className="flex items-start gap-3">
                 <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0" />
                 <span>{error}</span>
@@ -505,43 +515,33 @@ export default function ValorBrutoNfseTool() {
 
           {resultado ? (
             <>
-              <div className="mt-6 grid gap-4 md:grid-cols-2">
+              <div className="mt-6">
                 <div className="rounded-[24px] border border-cyan-300/20 bg-cyan-300/10 p-5">
                   <p className="text-xs uppercase tracking-[0.22em] text-cyan-100">
-                    Emitir na nota
+                    Valor bruto da NFS-e
                   </p>
-                  <p className="mt-3 text-4xl font-semibold text-white">
+                  <p className="mt-3 [overflow-wrap:anywhere] text-3xl font-semibold text-white sm:text-4xl">
                     {money(resultado.valorBruto)}
-                  </p>
-                </div>
-                <div className="rounded-[24px] border border-white/10 bg-slate-950/45 p-5">
-                  <p className="text-xs uppercase tracking-[0.22em] text-slate-400">
-                    Liquido final
-                  </p>
-                  <p className="mt-3 text-3xl font-semibold text-white">
-                    {money(resultado.liquidoFinal)}
                   </p>
                 </div>
               </div>
 
-              <div className="mt-5 grid gap-4 md:grid-cols-3">
+              <div className="mt-4 grid grid-cols-2 gap-3">
+                <div className="rounded-2xl border border-white/10 bg-slate-950/45 p-4">
+                  <p className="text-xs text-slate-400">Líquido final</p>
+                  <p className="mt-2 [overflow-wrap:anywhere] text-xl font-semibold text-white">{money(resultado.liquidoFinal)}</p>
+                </div>
+                <div className="rounded-2xl border border-white/10 bg-slate-950/45 p-4">
+                  <p className="text-xs text-slate-400">Total de descontos</p>
+                  <p className="mt-2 [overflow-wrap:anywhere] text-xl font-semibold text-white">{money(resultado.totalDescontos)}</p>
+                </div>
                 <div className="rounded-2xl border border-white/10 bg-slate-950/45 p-4">
                   <p className="text-xs text-slate-400">Percentual total</p>
-                  <p className="mt-2 text-xl font-semibold text-white">
-                    {percent(resultado.totalPercentual)}
-                  </p>
+                  <p className="mt-2 [overflow-wrap:anywhere] text-xl font-semibold text-white">{percent(resultado.totalPercentual)}</p>
                 </div>
                 <div className="rounded-2xl border border-white/10 bg-slate-950/45 p-4">
                   <p className="text-xs text-slate-400">Custos fixos</p>
-                  <p className="mt-2 text-xl font-semibold text-white">
-                    {money(resultado.totalCustosFixos)}
-                  </p>
-                </div>
-                <div className="rounded-2xl border border-white/10 bg-slate-950/45 p-4">
-                  <p className="text-xs text-slate-400">Descontos</p>
-                  <p className="mt-2 text-xl font-semibold text-white">
-                    {money(resultado.totalDescontos)}
-                  </p>
+                  <p className="mt-2 [overflow-wrap:anywhere] text-xl font-semibold text-white">{money(resultado.totalCustosFixos)}</p>
                 </div>
               </div>
 
@@ -562,7 +562,7 @@ export default function ValorBrutoNfseTool() {
             <div className="flex items-center gap-3">
               <Calculator className="h-5 w-5 text-orange-200" />
               <h3 className="text-lg font-semibold text-white">
-                Detalhamento da composicao
+                De onde vêm os descontos
               </h3>
             </div>
             <div className="mt-5 space-y-3">
@@ -581,7 +581,7 @@ export default function ValorBrutoNfseTool() {
                         : `Incide sobre o bruto: ${percent(detalhe.percentual)}`}
                     </p>
                   </div>
-                  <p className="text-lg font-semibold text-cyan-100">
+                  <p className="text-lg font-semibold text-cyan-100 [overflow-wrap:anywhere]">
                     {money(detalhe.valor)}
                   </p>
                 </div>
@@ -591,9 +591,9 @@ export default function ValorBrutoNfseTool() {
               <div className="flex items-start gap-3 text-sm leading-6 text-slate-300">
                 <FileText className="mt-0.5 h-5 w-5 shrink-0 text-cyan-200" />
                 <p>
-                  O PDF inclui parametros informados, formula utilizada,
+                  O PDF inclui parâmetros informados, fórmula utilizada,
                   custos, descontos calculados e o resumo do valor bruto para
-                  conferencia interna.
+                  conferência interna.
                 </p>
               </div>
             </div>
